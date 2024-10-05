@@ -1,0 +1,90 @@
+name: "[Test] Integration Tests with PG and MySQL"
+
+on:
+  workflow_call:
+    inputs:
+      PG_VERSION:
+        required: true
+        type: string
+
+      MYSQL_VERSION:
+        required: true
+        type: string
+
+      CONTINUE_ON_ERROR:
+        required: false
+        type: string
+        default: false
+
+env:
+  PGHOST: localhost
+  PGPORT: 5432
+  MYSQL_PORT: 3036
+  DB_PASSWORD: puremigration
+  DB_USER: puremigration
+  DB_DATABASE: puremigration
+  CONTINUE_ON_ERROR: ${{ inputs.CONTINUE_ON_ERROR }}
+
+jobs:
+  integration-test:
+    name: "[Integration] - PG=${{ inputs.PG_VERSION }} & MySQL=${{ inputs.MYSQL_VERSION }}"
+    runs-on: ubuntu-latest
+
+    services:
+      postgres-migration-test-container:
+        image: postgres:${{ inputs.PG_VERSION }}
+        env:
+          PGUSER: ${{ env.DB_USER }}
+          POSTGRES_PASSWORD: ${{ env.DB_PASSWORD }}
+          POSTGRES_USER: ${{ env.DB_USER }}
+          POSTGRES_DATABASE: ${{ env.DB_DATABASE }}
+        options: >-
+          --health-cmd "pg_isready -U puremigration"
+          --health-interval=30s
+          --health-timeout=10s
+          --health-retries=5
+        ports:
+          - 5432:5432
+
+      mysql-migration-test-container:
+        image: mysql:${{ inputs.MYSQL_VERSION }}
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: yes
+          MYSQL_USER: ${{ env.DB_USER }}
+          MYSQL_PASSWORD: ${{ env.DB_PASSWORD }}
+          MYSQL_ROOT_PASSWORD: ${{ env.DB_PASSWORD }}
+          MYSQL_DATABASE: ${{ env.DB_DATABASE }}
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping --silent"
+          --health-interval=30s
+          --health-timeout=10s
+          --health-retries=5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v30
+        with:
+          # Mostly to avoid GitHub rate limiting
+          extra_nix_config: |
+            access-tokens = github.com=${{ github.token }}
+
+      - name: Install Nix Cache
+        uses: DeterminateSystems/magic-nix-cache-action@main
+
+      - name: Verify MySQL connection
+        run: |
+          sleep 10
+          while ! mysqladmin ping -h "127.0.0.1" -P "3306" --silent; do
+            sleep 1
+          done 
+          sleep 10
+
+      - name: Run Testing Suite
+        continue-on-error: ${{ fromJSON(env.CONTINUE_ON_ERROR) }}
+        run: |
+          nix develop .#ci --impure -c make test
