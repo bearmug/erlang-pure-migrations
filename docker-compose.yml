@@ -1,0 +1,44 @@
+services:
+  postgres:
+    container_name: postgres-migration-test-container
+    image: postgres:9
+    ports:
+      - 5432:5432
+    restart: unless-stopped
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    environment:
+      - PGUSER=user
+      - POSTGRES_PASSWORD=puremigration
+      - POSTGRES_USER=puremigration
+      - POSTGRES_DATABASE=puremigration
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U puremigration"]
+      interval: 10s
+      retries: 5
+      start_period: 30s
+      timeout: 10s
+
+  mysql:
+    container_name: mysql-migration-test-container
+    image: mysql:5.7
+    ports:
+      - 3306:3306
+    restart: unless-stopped
+    volumes:
+      - mysql-data:/var/lib/mysql
+    environment:
+      - MYSQL_PASSWORD=puremigration
+      - MYSQL_ROOT_PASSWORD=puremigration
+      - MYSQL_USER=puremigration
+      - MYSQL_DATABASE=puremigration
+    healthcheck:
+      test: ["CMD-SHELL", "mysql -u puremigration -e \"USE puremigration;\""]
+      interval: 10s
+      retries: 5
+      start_period: 30s
+      timeout: 10s
+
+volumes:
+  postgres-data:
+  mysql-data:

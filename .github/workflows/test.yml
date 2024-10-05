@@ -1,0 +1,57 @@
+name: "[Test] DB Integrations"
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "master" ]
+    paths:
+      - .github/workflows/**
+      - src/**
+      - test/**
+      - rebar.config
+      - Makefile
+  pull_request:
+    branches: [ "*" ]
+    paths:
+      - .github/workflows/**
+      - src/**
+      - test/**
+      - rebar.config
+      - Makefile
+
+concurrency:
+  group: ${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  integrations:
+    name: "Integration Tests"
+    uses: ./.github/workflows/test-template.yml
+
+    strategy:
+      fail-fast: true
+      # To avoid getting the jobs cancelled if the number
+      # of versions being tested on parallel increases.
+      max-parallel: 2
+      matrix:
+        versions: [ { pg: "9", mysql: "5.7"} ]
+        experimental: [false]
+        include:
+          # I've noticed that newer versions are giving too
+          # many version errors, so I'll set them up as
+          # experimental pipelines.
+          - versions: {pg: "16", mysql: "8.0"}
+            experimental: true
+
+    with:
+      PG_VERSION: ${{ matrix.versions.pg }}
+      MYSQL_VERSION: ${{ matrix.versions.mysql }}
+      # As long as it is not an official pipeline, failing
+      # is tolerated.
+      # Also, I'm unable to make the official docs guidelines work,
+      # See https://docs.github.com/en/actions/writing-workflows/workflow-syntax-for-github-actions#example-preventing-a-specific-failing-matrix-job-from-failing-a-workflow-run
+      # So I'm resorting to this hack:
+      # https://github.com/actions/runner/issues/1492#issuecomment-1031669824
+      CONTINUE_ON_ERROR: ${{ matrix.experimental }}
+
+

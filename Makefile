@@ -1,9 +1,7 @@
-REBAR = ./rebar3
+REBAR = rebar3
 DOCKER = docker
 CONTAINER_POSTGRES = postgres-migration-test-container
 CONTAINER_MYSQL = mysql-migration-test-container
-IMAGE_POSTGRES = postgres:9.6-alpine
-IMAGE_MYSQL = mysql:5.7
 
 all: clean code-checks test cover
 
@@ -36,24 +34,13 @@ format:
 	$(REBAR) fmt
 
 postgres-up:
-	$(DOCKER) run --name $(CONTAINER_POSTGRES) \
-	-p 5432:5432 \
-	-e POSTGRES_PASSWORD=puremigration \
-	-e POSTGRES_USER=puremigration \
-	-e POSTGRES_DB=puremigration \
-	-d $(IMAGE_POSTGRES)
+	@docker compose up postgres -d
 
 postgres-down:
-	-$(DOCKER) rm -f $(CONTAINER_POSTGRES)
+	@docker compose down postgres -v
 
 mysql-up:
-	$(DOCKER) run --name $(CONTAINER_MYSQL) \
-	-p 3306:3306 \
-	-e MYSQL_ALLOW_EMPTY_PASSWORD=true \
-	-e MYSQL_USER=puremigration \
-	-e MYSQL_PASSWORD=puremigration \
-	-e MYSQL_DATABASE=puremigration \
-	-d $(IMAGE_MYSQL)
+	@docker compose up mysql -d
 
 mysql-wait:
 	while ! docker exec -it mysql-migration-test-container mysqladmin ping --silent; do \
@@ -62,7 +49,7 @@ mysql-wait:
     done; done
 
 mysql-down:
-	-$(DOCKER) rm -f $(CONTAINER_MYSQL)
+	@docker compose down mysql -v
 
 db-bounce: postgres-down mysql-down postgres-up mysql-up mysql-wait
 
