@@ -22,4 +22,4 @@ save_migration(Version, Filename) ->
     [Version, Filename])).
 
 latest_existing_version() ->
-  "SELECT max(version) FROM database_migrations_history".
+  "SELECT COALESCE(MAX(version), -1) FROM database_migrations_history".

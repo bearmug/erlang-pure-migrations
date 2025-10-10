@@ -26,9 +26,18 @@ do_migration(Path, FQuery, {V, F}) ->
     compose(
       fun() -> file:read_file(ScriptPath) end,
       fun({ok, ScriptBody}) ->
-              ExpectedVersion = FQuery(db_dialect:latest_existing_version()) + 1,
+              LatestVersion = FQuery(db_dialect:latest_existing_version()),
+              % Debug output to understand the issue
+              io:format("LatestVersion: ~p, Type: ~p~n", [LatestVersion, erlang:is_integer(LatestVersion)]),
+              ExpectedVersion = case LatestVersion of
+                  -1 -> 0;  % Initial case, expect version to start from 0
+                  Val when erlang:is_integer(Val) -> Val + 1;  % Normal case, increment version
+                  _ ->
+                      io:format("Unexpected LatestVersion value: ~p~n", [LatestVersion]),
+                      error(badarith)
+              end,
               case V of
-                  ExpectedVersion ->
+                  ExpectedVersion when ExpectedVersion > -1  ->
                       ok = FQuery(ScriptBody),
                       ok = FQuery(db_dialect:save_migration(V, F));
                   _ -> {
