@@ -175,7 +175,8 @@ priv_is_valid(List) ->
     lists:all(fun(E) ->
         case E of
             {ok, _} -> true;
-            {ok, _, _} -> true;
+            {ok, _, _} -> true;  % Handle results with 2 elements
+            {ok, _, _, _} -> true;  % Handle results with 3 elements
             _ -> false
         end
     end, List).
