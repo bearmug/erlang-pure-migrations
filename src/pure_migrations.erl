@@ -26,9 +26,18 @@ do_migration(Path, FQuery, {V, F}) ->
     compose(
       fun() -> file:read_file(ScriptPath) end,
       fun({ok, ScriptBody}) ->
-              ExpectedVersion = FQuery(db_dialect:latest_existing_version()) + 1,
+              LatestVersion = FQuery(db_dialect:latest_existing_version()),
+              % Debug output to understand the issue
+              io:format("LatestVersion: ~p, Type: ~p~n", [LatestVersion, erlang:is_integer(LatestVersion)]),
+              ExpectedVersion = case LatestVersion of
+                  -1 -> 0;  % Initial case, expect version to start from 0
+                  Val when erlang:is_integer(Val) -> Val + 1;  % Normal case, increment version
+                  _ ->
+                      io:format("Unexpected LatestVersion value: ~p~n", [LatestVersion]),
+                      error(badarith)
+              end,
               case V of
-                  ExpectedVersion ->
+                  ExpectedVersion when ExpectedVersion > -1  ->
                       ok = FQuery(ScriptBody),
                       ok = FQuery(db_dialect:save_migration(V, F));
                   _ -> {
@@ -41,16 +50,16 @@ do_migration(_Path, _FQuery, Error) -> Error.
 
 find_migrations(ScriptsLocation, FQuery) ->
     compose(
-      fun() -> file:list_dir_all(ScriptsLocation) end,
+      fun() -> filelib:wildcard("*.sql", ScriptsLocation) end,
       fun(Files) -> filter_script_files(Files, ScriptsLocation, FQuery) end).
 
-filter_script_files({ok, Files}, _Folder, FQuery) ->
+filter_script_files([], Folder, _FQuery) ->
+    [{error, invalid_folder, {folder_supplied, Folder, error, ""}}];
+filter_script_files(Files, _Folder, FQuery) when is_list(Files) ->
     MigrationsDone = sets:from_list(FQuery(db_dialect:migrations_done())),
     lists:filter(
       fun(N) -> not sets:is_element(N, MigrationsDone) end,
-      lists:keysort(1, [version_and_filename(F) || F <- Files]));
-filter_script_files(Error, Folder, _FQuery)->
-    [{error, invalid_folder, {folder_supplied, Folder, error, Error}}].
+      lists:keysort(1, [version_and_filename(F) || F <- Files])).
 
 version_and_filename(F) ->
     case string:to_integer(F) of
