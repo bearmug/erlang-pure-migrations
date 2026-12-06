@@ -31,5 +31,5 @@ Please also list any relevant details for your test configuration
 - [ ] Documentation changes done if required
 - [ ] No new dialyzer/linter warnings and broken build
 - [ ] I have added tests that prove my fix is effective or that my feature works
-- [ ] Local build passes with `make local`
-- [ ] Open pull request [Travis build](https://travis-ci.org/bearmug/erlang-pure-migrations/pull_requests) passing as well
+- [ ] Local build passes with `make docker-local` (or `make local`)
+- [ ] Pull request [CI workflow](https://github.com/bearmug/erlang-pure-migrations/actions/workflows/ci.yml) passing as well

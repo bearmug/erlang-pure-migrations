@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: OTP ${{ matrix.otp }} / ${{ matrix.db }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Latest patch of each supported Erlang/OTP release line, pinned exactly.
+        otp: ['27.3.4.20', '28.5.0.9', '29.1.3']
+        db: ['postgres 19.0 + mysql 8.4.13']
+        include:
+          # Image defaults of the Makefile: newest PostgreSQL, MySQL 8.4 LTS.
+          - db: 'postgres 19.0 + mysql 8.4.13'
+            postgres: 'postgres:19.0-alpine@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f'
+            mysql: 'mysql:8.4.13@sha256:dda33f32f0a2dce4cdbf3ffc3ea4db2a99d8f3fa4f22ad41986995f5b9fa46e5'
+          # Oldest supported PostgreSQL major and the newest MySQL LTS.
+          - otp: '29.1.3'
+            db: 'postgres 15.20 + mysql 9.7.4'
+            postgres: 'postgres:15.20-alpine@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875'
+            mysql: 'mysql:9.7.4@sha256:c9a3824e69ce61f18b2573ec26639904bd83e772e922439523729983d0d12330'
+    env:
+      IMAGE_POSTGRES: ${{ matrix.postgres }}
+      IMAGE_MYSQL: ${{ matrix.mysql }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: beam
+        uses: erlef/setup-beam@54075bcc5e249e4758d363f27d099f55d843f124 # v1.24.1
+        with:
+          otp-version: ${{ matrix.otp }}
+          rebar3-version: '3.28.0'
+          version-type: strict
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/rebar3
+          key: rebar3-${{ runner.os }}-${{ steps.beam.outputs.otp-version }}-${{ hashFiles('rebar.config') }}
+
+      - name: Start disposable databases
+        run: make db-up
+
+      - name: Build, dialyzer, lint, tests, coverage
+        run: make ci
+
+      - name: Build Hex package (no publish)
+        run: make hex-build
+
+      - name: Stop databases
+        if: always()
+        run: make db-down
