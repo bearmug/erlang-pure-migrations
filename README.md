@@ -2,8 +2,7 @@
 ![](./logo.png)
 > PostgreSQL | MySQL version control engine. Applies effects deliberately.
 
-[![Build Status](https://travis-ci.org/bearmug/erlang-pure-migrations.svg?branch=master)](https://travis-ci.org/bearmug/erlang-pure-migrations)
-[![Coverage Status](https://coveralls.io/repos/github/bearmug/erlang-pure-migrations/badge.svg?branch=master)](https://coveralls.io/github/bearmug/erlang-pure-migrations?branch=master)
+[![CI](https://github.com/bearmug/erlang-pure-migrations/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/bearmug/erlang-pure-migrations/actions/workflows/ci.yml)
 [![Hex.pm](https://img.shields.io/hexpm/v/pure_migrations.svg)](https://hex.pm/packages/pure_migrations)
 
 Migrate your PostgreSQL or MySQL database from Erlang code with no effort.
@@ -17,6 +16,7 @@ several ready-to-use examples below). As an extra - do this in
 - [Current limitations](#current-limitations)
 - [Quick start](#quick-start)
   * [Compatibility table](#compatibility-table)
+  * [Concurrent migrations](#concurrent-migrations)
   * [FAQ](#faq)
     + [Is it possible to have integration against custom version of PostgreSQL or MySQL?](#is-it-possible-to-have-integration-against-custom-version-of-postgresql-or-mysql)
     + [Why there are no integrations in production code?](#why-there-are-no-integrations-in-production-code)
@@ -25,15 +25,14 @@ several ready-to-use examples below). As an extra - do this in
     + [PostgreSQL and epgsql/epgsql](#postgresql-and-epgsqlepgsql)
       - [Onboarding comments](#onboarding-comments)
       - [Code sample](#code-sample)
-    + [PostgreSQL and semiocast/pgsql](#postgresql-and-semiocastpgsql)
+    + [PostgreSQL and processone/p1_pgsql](#postgresql-and-processonep1_pgsql)
       - [Onboarding comments](#onboarding-comments-1)
       - [Code sample](#code-sample-1)
-    + [PostgreSQL and processone/p1_pgsql](#postgresql-and-processonep1_pgsql)
+    + [MySQL and mysql-otp/mysql-otp](#mysql-and-mysql-otpmysql-otp)
       - [Onboarding comments](#onboarding-comments-2)
       - [Code sample](#code-sample-2)
-    + [MySQL and mysql-otp/mysql-otp](#mysql-and-mysql-otpmysql-otp)
-      - [Onboarding comments](#onboarding-comments-3)
-      - [Code sample](#code-sample-3)
+    + [PostgreSQL and semiocast/pgsql (no longer validated)](#postgresql-and-semiocastpgsql-no-longer-validated)
+- [Development](#development)
 - ["No-effects" approach and tools used to achieve it](#no-effects-approach-and-tools-used-to-achieve-it)
   * [Tool #1: effects externalization](#tool-1-effects-externalization)
   * [Tool #2: make effects explicit](#tool-2-make-effects-explicit)
@@ -44,52 +43,82 @@ several ready-to-use examples below). As an extra - do this in
 - [License](#license) 
 
 # Current limitations
- * **up** transactional migration available only. No **downgrade**
-    calls available. Either whole **up** migration completes OK
-    or failed and rolled back to the state before migration.
- * Validated MySQL implementation obviously featured with 
-    [**implicit commit**](https://dev.mysql.com/doc/refman/5.7/en/implicit-commit.html)
-    behavior, which means that truly transactional MySQL upgrades limited 
-    in scope. At the same time you may adjust MySQL transaction callback, 
-    as it is proposed by [API](#quick-start).
+ * **up** migrations only, no **downgrade** calls available. With a
+    transactional `FTx` on PostgreSQL either the whole **up** migration
+    completes OK or it fails and is rolled back to the state before migration.
+ * MySQL has no transactional DDL: DDL statements cause an
+    [**implicit commit**](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html),
+    so a failed MySQL run keeps every script applied before the failing one
+    (and their history records). Wrapping the run in `mysql:transaction/2` does
+    not help: mysql-otp raises `{implicit_commit, Query}` after the first DDL
+    script, which leaves that script applied but **not recorded** in the history
+    table. Use the non-transactional `FTx` shown [below](#mysql-and-mysql-otpmysql-otp).
  * migrations engine **deliberately isolated from any specific
     database library**. This way engine user is free to choose from variety
     of frameworks (see tested combinations [here](#compatibility-table)) 
     and so on.
+ * the history table is created (`CREATE TABLE IF NOT EXISTS`) when
+    `pure_migrations:migrate/3` is called, outside of `FTx`; everything else
+    runs inside `FTx` when the returned function is called.
 
 # Quick start
-Just call `pure_migrations:migrate/3` (see specification [here](src/engine.erl#L9)), providing:
+Just call `pure_migrations:migrate/3` (see specification [here](src/pure_migrations.erl#L9)), providing:
  * `Path` to migration scripts folder (strictly and incrementally enumerated).
  * `FTx` transaction handler
  * `FQuery` database queries execution handler
 
 Migration logic is idempotent and could be executed multiple times
-against the same database with the same migration scripts set. Moreover,
-it is safe to migrate your database concurrently (as a part of nodes
-startup in scalable environments and if you providing proper transaction
-handler). Please see verified integrations and live code snippets below.
+against the same database with the same migration scripts set: scripts are
+applied in numeric order and already applied ones are skipped. Concurrent
+runs are a different story, see [Concurrent migrations](#concurrent-migrations).
+Please see verified integrations and live code snippets below.
 
 ## Compatibility table
-All integrations validated against PostgreSQL 9.4/9.6
+The library itself depends on `kernel` and `stdlib` only. Integrations below
+are exercised by the [CI workflow](.github/workflows/ci.yml) on Erlang/OTP
+27.3.4.20, 28.5.0.9 and 29.1.3 against PostgreSQL 19.0 and MySQL 8.4.13, plus
+OTP 29.1.3 against PostgreSQL 15.20 and MySQL 9.7.4.
 
 | Database dialect | Library | Example |
 | -------------- | ------ | ------- |
-| postgres  | [epgsql/epgsql:4.2.1](https://github.com/epgsql/epgsql/releases/tag/4.2.1) | [epgsql test](test/epgsql_migrations_SUITE.erl)
-| postgres  | [semiocast/pgsql:v26.0.2](https://github.com/semiocast/pgsql/releases/tag/v26.0.2) | [spgsql test](test/spgsql_migrations_SUITE.erl)
-| postgres  | [processone/p1_pgsql:1.1.6](https://github.com/processone/p1_pgsql/releases/tag/1.1.6) | [p1pgsql test](test/p1pgsql_migrations_SUITE.erl)
-| mysql     | [mysql-otp/mysql-otp:1.4.0](https://github.com/mysql-otp/mysql-otp/releases/tag/1.4.0) | [otp_mysql test](test/otp_mysql_migrations_SUITE.erl)
-| postgres  | any library with basic sql functional | [generic test](test/pure_migrations_SUITE.erl)
+| postgres  | [epgsql/epgsql:4.8.0](https://hex.pm/packages/epgsql/4.8.0) | [epgsql test](test/epgsql_migrations_SUITE.erl)
+| postgres  | [processone/p1_pgsql:1.1.41](https://hex.pm/packages/p1_pgsql/1.1.41) | [p1_pgsql test](test/p1_pgsql_migrations_SUITE.erl)
+| mysql     | [mysql-otp/mysql-otp:1.9.1](https://hex.pm/packages/mysql/1.9.1) | [otp_mysql test](test/otp_mysql_migrations_SUITE.erl)
+| any       | any library with basic sql functional | [generic test](test/pure_migrations_SUITE.erl)
+
+## Concurrent migrations
+The engine takes no locks by itself. When several nodes may migrate the same
+database at once, serialize the runs inside `FTx`:
+ * PostgreSQL: take a transaction-scoped advisory lock first, e.g.
+   `epgsql:squery(Conn, "SELECT pg_advisory_xact_lock(4242)")` inside
+   `epgsql:with_transaction/2`. The first run applies the scripts, the others
+   then see them in the history table and return `ok` without changes.
+   Without such a lock overlapping runs stay consistent thanks to transactional
+   DDL, but only one of them succeeds: the others fail (e.g. `unique_violation`)
+   and are rolled back.
+ * MySQL: take a named lock (`SELECT GET_LOCK('pure_migrations', 30)`) before
+   calling the migration function and release it (`RELEASE_LOCK`) afterwards.
+   Without such a lock concurrent MySQL runs are **not** safe (no transactional
+   DDL, see [Current limitations](#current-limitations)).
+
+The [epgsql](test/epgsql_migrations_SUITE.erl) and
+[otp_mysql](test/otp_mysql_migrations_SUITE.erl) suites force two runs to
+overlap and cover both lock patterns as well as the unlocked PostgreSQL case;
+the unlocked MySQL case is not tested. The history table creation, done when
+`migrate/3` is called, happens outside `FTx` and therefore outside such a lock;
+it is not exercised concurrently by the tests. On a fresh database prefer
+calling `migrate/3` from one node first, or retry that call if it fails.
 
 ## FAQ
 ### Is it possible to have integration against custom version of PostgreSQL or MySQL?
 Sure! Please follow these simple steps below:
-* for **local build** just amend related [PostgreSQL](./Makefile#L5) 
-  or [MySQL](./Makefile#L4) images references inside project Makefile
-  and just run `make local`.
-* for your [CI](https://travis-ci.org/) build experiments please follow related 
-  Travis docs for [Postgres](https://docs.travis-ci.com/user/database-setup/#postgresql) 
-  or [MySQL](https://docs.travis-ci.com/user/database-setup/#mysql) 
-  instructions.
+* for **local build** override the `IMAGE_POSTGRES` and/or `IMAGE_MYSQL`
+  [Makefile](./Makefile) variables, e.g.
+  `make docker-local IMAGE_POSTGRES=postgres:17-alpine IMAGE_MYSQL=mysql:9.7`
+  (see [Development](#development)).
+* for CI experiments extend the database matrix of the
+  [GitHub Actions workflow](.github/workflows/ci.yml): it passes the same
+  variables to the same Make targets.
 ### Why there are no integrations in production code?
 Library production code has no third-party dependencies at all. 
 Code becomes extremely lightweight and decoupled from particular
@@ -119,6 +148,8 @@ simultaneously.
   <summary>Click to expand</summary>
 
   ```erlang
+  -include_lib("epgsql/include/epgsql.hrl").
+  ...
   Conn = ?config(conn, Opts),
   MigrationCall =
     pure_migrations:migrate(
@@ -126,13 +157,10 @@ simultaneously.
       fun(F) -> epgsql:with_transaction(Conn, fun(_) -> F() end) end,
       fun(Q) ->
         case epgsql:squery(Conn, Q) of
-          {ok, [
-            {column, <<"version">>, _, _, _, _, _},
-            {column, <<"filename">>, _, _, _, _, _}], Data} ->
-              [{list_to_integer(binary_to_list(BinV)), binary_to_list(BinF)} || {BinV, BinF} <- Data];
-          {ok, [{column, <<"max">>, _, _, _, _, _}], [{null}]} -> -1;
-          {ok, [{column, <<"max">>, _, _, _, _, _}], [{N}]} ->
-            list_to_integer(binary_to_list(N));
+          {ok, [#column{name = <<"version">>}, #column{name = <<"filename">>}], Data} ->
+              [{binary_to_integer(BinV), binary_to_list(BinF)} || {BinV, BinF} <- Data];
+          {ok, [#column{name = <<"max">>}], [{null}]} -> -1;
+          {ok, [#column{name = <<"max">>}], [{N}]} -> binary_to_integer(N);
           [{ok, _, _}, {ok, _}] -> ok;
           {ok, _, _} -> ok;
           {ok, _} -> ok;
@@ -150,64 +178,13 @@ Also see examples from live epgsql integration tests
 [here](test/epgsql_migrations_SUITE.erl)
 </details>
 
-### PostgreSQL and [semiocast/pgsql](https://github.com/semiocast/pgsql)
-#### Onboarding comments
-+ no need for extra parsing (strings, numbers, ...)
-- queries results structure has no metadata, like column types or names,
-  which could be sub-optimal sometimes
-- no transactions out of the box
-#### Code sample
-<details>
-  <summary>Click to expand</summary>
-
-  ```erlang
-  Conn = ?config(conn, Opts),
-  MigrationCall =
-    pure_migrations:migrate(
-      "scripts/folder/path",
-      fun(F) ->
-        pgsql_connection:simple_query("BEGIN", Conn),
-        try F() of
-          Res ->
-            pgsql_connection:simple_query("COMMIT", Conn),
-            Res
-        catch
-           _:Problem ->
-             pgsql_connection:simple_query("ROLLBACK", Conn),
-             {rollback, Problem}
-        end
-      end,
-      fun(Q) ->
-        case pgsql_connection:simple_query(Q, Conn) of
-          {{select, 0}, []} -> [];
-          {{select, 1}, Data = [{_V, _F}|_]}  ->
-            [{V, binary_to_list(BinF)} || {V, BinF} <- Data];
-          {{select, 1}, [{null}]} -> -1;
-          {{select, 1}, [{N}]} -> N;
-          {{insert, 0, 1}, []} -> ok;
-          {{create, table},[]} -> ok;
-          {error, Details} -> {error, Details};
-          _ -> ok
-        end
-      end),
-  ...
-  %% more preparation steps if needed
-  ...
-  %% migration call
-  ok = MigrationCall(),
-
-  ```
-Also see examples from live semiocast/pgsql integration tests
-[here](test/spgsql_migrations_SUITE.erl)
-</details>
-
 ### PostgreSQL and [processone/p1_pgsql](https://github.com/processone/p1_pgsql)
 #### Onboarding comments
 + least popular lib,but at the same time - most succinct in terms of
   integration code (see below)
 + decent types balance gives opportunity to keep code clean
 - no transactions out of the box
-- error reporting different for postgres 9.4/9.6
+- older releases reported errors differently for postgres 9.4/9.6
 #### Code sample
 <details>
   <summary>Click to expand</summary>
@@ -249,15 +226,18 @@ Also see examples from live semiocast/pgsql integration tests
   ok = MigrationCall(),
 
   ```
-Also see examples from live epgsql integration tests
-[here](test/p1pgsql_migrations_SUITE.erl)
+Also see examples from live p1_pgsql integration tests
+[here](test/p1_pgsql_migrations_SUITE.erl)
 </details>
 
 ### MySQL and [mysql-otp/mysql-otp](https://github.com/mysql-otp/mysql-otp)
 #### Onboarding comments
 + almost no result-set parsing required
-- [implicit commit](https://dev.mysql.com/doc/refman/5.7/en/implicit-commit.html)
-  specifics a kind an obstacle for simple and safe migration
+- [implicit commit](https://dev.mysql.com/doc/refman/8.4/en/implicit-commit.html)
+  specifics a kind an obstacle for simple and safe migration: a failed run
+  keeps the scripts applied before the failing one
+- do not wrap the run into `mysql:transaction/2`: after a DDL statement it raises
+  `{implicit_commit, Query}` and the applied script is left unrecorded
 - mysql docker tooling should be operated carefully and ensured for 
   proper startup before any use
 #### Code sample
@@ -270,9 +250,8 @@ Also see examples from live epgsql integration tests
     pure_migrations:migrate(
       "scripts/folder/path",
       fun(F) ->
-        %% no full-scope tx API available here
-        %% alternatively use mysql:transaction/2, but please be aware about
-        %% mysql implicit transactions commit behavior
+        %% MySQL DDL commits implicitly, nothing can be rolled back here;
+        %% do not use mysql:transaction/2 (see "Current limitations")
         try F() of
           Res -> Res
         catch
@@ -298,9 +277,47 @@ Also see examples from live epgsql integration tests
   ok = MigrationCall(),
 
   ```
-Also see examples from live epgsql integration tests
+Also see examples from live mysql-otp integration tests
 [here](test/otp_mysql_migrations_SUITE.erl)
 </details>
+
+### PostgreSQL and [semiocast/pgsql](https://github.com/semiocast/pgsql) (no longer validated)
+This integration was validated up to version 1.3.0 of this library and is no
+longer part of the test suite: semiocast/pgsql has had no release since
+v26.0.2 (2018) and supports only cleartext and MD5 password authentication,
+so it cannot log in to a PostgreSQL server using SCRAM-SHA-256, the default
+password method since PostgreSQL 14. Its former integration code is available in
+the [1.3.0 sources](https://github.com/bearmug/erlang-pure-migrations/blob/1.3.0/test/spgsql_migrations_SUITE.erl).
+
+# Development
+The library is built with [rebar3](https://rebar3.org) and tested against
+disposable Docker databases. All targets live in the [Makefile](./Makefile):
+
+| Command | What it does |
+| ------- | ------------ |
+| `make docker-local` | needs Docker only: starts PostgreSQL and MySQL, runs `make all` inside the official `erlang` image (`OTP_IMAGE`), removes the databases |
+| `make local` | same cycle with Erlang/OTP and `rebar3` installed locally |
+| `make all` | clean, dialyzer, lint, Common Test suites, 100% coverage gate (databases must be running, e.g. `make db-up`) |
+| `make db-up` / `make db-down` | start / remove the test databases (`IMAGE_POSTGRES`, `IMAGE_MYSQL`), published on `127.0.0.1:5432` and `127.0.0.1:3306` |
+| `make hex-build` | build the Hex package tarball locally, nothing is published |
+
+The test databases are throwaway containers with fixed test credentials
+(see [test/config/test.config](test/config/test.config)); PostgreSQL requires
+SCRAM-SHA-256 authentication for TCP clients like a default server installation.
+Targets are not meant to run in parallel (`make -j` is ignored).
+
+Pinned toolchain: the Makefile image defaults (`erlang:29.1.3.0`, which bundles
+rebar3 3.27.0, `postgres:19.0-alpine`, `mysql:8.4.13`) carry their Docker Hub
+digests; CI installs exact Erlang/OTP patch releases and rebar3 3.28.0 with
+[setup-beam](https://github.com/erlef/setup-beam). Test-only dependencies,
+their transitive dependencies and the `pc` plugin are pinned to exact Hex
+versions in [rebar.config](rebar.config), since rebar3 does not lock profile
+dependencies in `rebar.lock`. Transitive dependencies of the development plugins
+(`rebar3_hex`, `rebar3_lint`) follow their own version requirements.
+
+Supported versions: Erlang/OTP 27, 28 and 29 (the release lines currently
+maintained by the OTP team), as exercised by CI. Older OTP releases may still
+work but are not tested.
 
 # "No-effects" approach and tools used to achieve it
 Oh, **there is more!** Library implemented in the [way](https://en.wikipedia.org/wiki/Pure_function),
